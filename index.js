@@ -13,6 +13,7 @@ import {
 } from "./routes/applications.js"
 import { jobRoutes } from "./routes/jobs.js"
 import { paymentRoutes } from "./routes/payments.js"
+import { savedJobRoutes } from "./routes/savedJobs.js"
 import { userRoutes } from "./routes/users.js"
 
 /* -------------------------------------------------------------------------- */
@@ -58,6 +59,7 @@ app.get("/", (req, res) => {
 jobRoutes(app)
 userRoutes(app)
 applicationRoutes(app)
+savedJobRoutes(app)
 paymentRoutes(app)
 
 // Older clients use the singular path.

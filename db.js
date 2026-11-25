@@ -29,6 +29,7 @@ export const sessions = database.collection("session")
 export const jobs = database.collection("jobs")
 export const applications = database.collection("applications")
 export const payments = database.collection("payments")
+export const savedJobs = database.collection("savedJobs")
 
 export { client }
 
@@ -41,5 +42,17 @@ try {
 } catch {
   console.warn(
     "Could not create the unique application index (duplicate rows may exist)."
+  )
+}
+
+// One saved row per user per job, even if two requests race each other.
+try {
+  await savedJobs.createIndex(
+    { userId: 1, jobId: 1 },
+    { unique: true, name: "unique_saved_job_per_user_job" }
+  )
+} catch {
+  console.warn(
+    "Could not create the unique saved job index (duplicate rows may exist)."
   )
 }

@@ -31,7 +31,7 @@ const CREATE_FIELDS = [
 ]
 
 // Public job fields. recruiterEmail and other private data are left out.
-const JOB_FIELDS = {
+export const JOB_FIELDS = {
   title: 1,
   companyName: 1,
   category: 1,

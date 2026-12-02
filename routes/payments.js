@@ -1,18 +1,97 @@
 import { ObjectId } from "mongodb"
 import Stripe from "stripe"
 
-import { STRIPE_SECRET_KEY } from "../config.js"
-import { payments, users } from "../db.js"
-import { requireAuth } from "../middleware/auth.js"
+import { FREE_APPLICATION_LIMIT, STRIPE_SECRET_KEY } from "../config.js"
+import { applications, payments, users } from "../db.js"
+import { requireAuth, requireRole } from "../middleware/auth.js"
 import { writeLimiter } from "../middleware/rate-limit.js"
 
 /* -------------------------------------------------------------------------- */
-/* Payment route (Stripe Checkout verification)                               */
+/* Payment routes (Stripe Checkout verification + billing summary)            */
 /* -------------------------------------------------------------------------- */
 
 const stripe = STRIPE_SECRET_KEY ? new Stripe(STRIPE_SECRET_KEY) : null
 
+function toIsoString(value) {
+  if (!value) return null
+
+  const date = value instanceof Date ? value : new Date(value)
+
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null
+}
+
 export function paymentRoutes(app) {
+  // The signed-in student's plan, usage, and payment history.
+  app.get(
+    "/billing/me",
+    requireAuth,
+    requireRole("seeker"),
+    async (req, res) => {
+      try {
+        const premium = req.auth.rawUser.premium === true
+
+        const [usedApplications, paymentRows] = await Promise.all([
+          applications.countDocuments({ userId: req.auth.user.id }),
+          payments
+            .find(
+              { userId: req.auth.user.id },
+              {
+                projection: {
+                  sessionId: 1,
+                  status: 1,
+                  payment_status: 1,
+                  customer_email: 1,
+                  payment_intent: 1,
+                  payment_date: 1,
+                  amountTotal: 1,
+                  currency: 1,
+                  plan: 1,
+                },
+              }
+            )
+            .sort({ payment_date: -1 })
+            .limit(50)
+            .toArray(),
+        ])
+
+        res.send({
+          premium,
+          plan: premium ? "Student Pro" : "Free",
+          applications: {
+            used: usedApplications,
+            // `null` means unlimited, so the UI can show "Unlimited".
+            limit: premium ? null : FREE_APPLICATION_LIMIT,
+          },
+          payments: paymentRows.map((payment) => ({
+            id: String(payment._id),
+            sessionId: typeof payment.sessionId === "string" ? payment.sessionId : "",
+            status: typeof payment.status === "string" ? payment.status : "",
+            paymentStatus:
+              typeof payment.payment_status === "string"
+                ? payment.payment_status
+                : "",
+            email:
+              typeof payment.customer_email === "string"
+                ? payment.customer_email
+                : "",
+            plan: typeof payment.plan === "string" ? payment.plan : "Student Pro",
+            amount:
+              typeof payment.amountTotal === "number"
+                ? payment.amountTotal / 100
+                : null,
+            currency:
+              typeof payment.currency === "string"
+                ? payment.currency.toUpperCase()
+                : "USD",
+            date: toIsoString(payment.payment_date),
+          })),
+        })
+      } catch (error) {
+        res.status(500).send({ message: "Failed to load your billing details" })
+      }
+    }
+  )
+
   app.post(
     "/payments/checkout-verify",
     writeLimiter,
@@ -71,6 +150,15 @@ export function paymentRoutes(app) {
           userId: req.auth.user.id,
           payment_intent: session.payment_intent,
           payment_date: new Date(),
+          // Shown in the student's billing history. Older rows may not have
+          // these fields, so the UI treats them as optional.
+          amountTotal:
+            typeof session.amount_total === "number" ? session.amount_total : null,
+          currency: session.currency ?? null,
+          plan:
+            session.metadata?.role === "recruiter"
+              ? "Recruiter Pro"
+              : "Student Pro",
         }
 
         const result = await payments.insertOne(payment)

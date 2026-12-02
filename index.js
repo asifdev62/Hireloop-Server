@@ -48,7 +48,9 @@ app.use(
   })
 )
 
-app.use(express.json({ limit: "100kb" }))
+// The profile photo is resized in the browser before it is uploaded, so the
+// body limit only needs to be large enough for the stored data URL.
+app.use(express.json({ limit: "1mb" }))
 app.use(apiLimiter)
 
 app.get("/", (req, res) => {

@@ -1,5 +1,5 @@
 import { FREE_JOB_LIMIT, JOB_TYPES, SALARY_FREQUENCIES } from "../config.js"
-import { jobs } from "../db.js"
+import { jobs, savedJobs } from "../db.js"
 import {
   escapeRegex,
   isObjectId,
@@ -47,6 +47,88 @@ export const JOB_FIELDS = {
   isRemote: 1,
   recruiterId: 1,
   createdAt: 1,
+  updatedAt: 1,
+}
+
+/** Validates and normalizes job fields for create (full) or update (partial). */
+function validateJobInput(body, existing = null) {
+  const isUpdate = existing !== null
+  const merged = isUpdate ? { ...existing, ...body } : body
+
+  const title = readTrimmedString(merged.title, 200)
+  const companyName = readTrimmedString(merged.companyName, 200)
+  const category = readTrimmedString(merged.category, 100)
+  const location = readTrimmedString(merged.location, 200)
+  const deadline = readTrimmedString(merged.deadline, 40)
+  const minSalary = Number(merged.minSalary)
+  const maxSalary = Number(merged.maxSalary)
+  const responsibilities =
+    typeof merged.responsibilities === "string"
+      ? merged.responsibilities.trim().slice(0, 5000)
+      : ""
+  const qualifications =
+    typeof merged.qualifications === "string"
+      ? merged.qualifications.trim().slice(0, 5000)
+      : ""
+
+  if (!title || title.length < 3) {
+    return { error: "Title must be at least 3 characters" }
+  }
+
+  if (!companyName || !category || !location) {
+    return { error: "Company name, category and location are required" }
+  }
+
+  if (!deadline || Number.isNaN(new Date(deadline).getTime())) {
+    return { error: "Deadline must be a valid date" }
+  }
+
+  if (
+    !Number.isFinite(minSalary) ||
+    !Number.isFinite(maxSalary) ||
+    minSalary < 0 ||
+    maxSalary < 0
+  ) {
+    return { error: "Salaries must be valid numbers" }
+  }
+
+  if (maxSalary < minSalary) {
+    return { error: "Maximum salary must be at least the minimum salary" }
+  }
+
+  if (!SALARY_FREQUENCIES.includes(merged.salaryFrequency)) {
+    return { error: "Invalid salary frequency" }
+  }
+
+  if (!JOB_TYPES.includes(merged.jobType)) {
+    return { error: "Invalid job type" }
+  }
+
+  const normalized = {
+    title,
+    companyName,
+    category,
+    location,
+    deadline,
+    minSalary,
+    maxSalary,
+    salaryFrequency: merged.salaryFrequency,
+    responsibilities,
+    qualifications,
+    jobType: merged.jobType,
+    isRemote: merged.isRemote === true,
+  }
+
+  if (!isUpdate) {
+    return { data: normalized }
+  }
+
+  // Only include fields that were sent in the PATCH body.
+  const patch = {}
+  for (const key of Object.keys(body)) {
+    patch[key] = normalized[key]
+  }
+  return { data: patch }
 }
 
 export function jobRoutes(app) {
@@ -159,65 +241,9 @@ export function jobRoutes(app) {
           return res.status(400).json({ message: "Invalid request data" })
         }
 
-        const title = readTrimmedString(body.title, 200)
-        const companyName = readTrimmedString(body.companyName, 200)
-        const category = readTrimmedString(body.category, 100)
-        const location = readTrimmedString(body.location, 200)
-        const deadline = readTrimmedString(body.deadline, 40)
-        const minSalary = Number(body.minSalary)
-        const maxSalary = Number(body.maxSalary)
-        const responsibilities =
-          typeof body.responsibilities === "string"
-            ? body.responsibilities.trim().slice(0, 5000)
-            : ""
-        const qualifications =
-          typeof body.qualifications === "string"
-            ? body.qualifications.trim().slice(0, 5000)
-            : ""
-
-        if (!title || title.length < 3) {
-          return res
-            .status(400)
-            .json({ message: "Title must be at least 3 characters" })
-        }
-
-        if (!companyName || !category || !location) {
-          return res.status(400).json({
-            message: "Company name, category and location are required",
-          })
-        }
-
-        if (!deadline || Number.isNaN(new Date(deadline).getTime())) {
-          return res
-            .status(400)
-            .json({ message: "Deadline must be a valid date" })
-        }
-
-        if (
-          !Number.isFinite(minSalary) ||
-          !Number.isFinite(maxSalary) ||
-          minSalary < 0 ||
-          maxSalary < 0
-        ) {
-          return res
-            .status(400)
-            .json({ message: "Salaries must be valid numbers" })
-        }
-
-        if (maxSalary < minSalary) {
-          return res.status(400).json({
-            message: "Maximum salary must be at least the minimum salary",
-          })
-        }
-
-        if (!SALARY_FREQUENCIES.includes(body.salaryFrequency)) {
-          return res
-            .status(400)
-            .json({ message: "Invalid salary frequency" })
-        }
-
-        if (!JOB_TYPES.includes(body.jobType)) {
-          return res.status(400).json({ message: "Invalid job type" })
+        const validated = validateJobInput(body)
+        if (validated.error) {
+          return res.status(400).json({ message: validated.error })
         }
 
         // Free recruiters can post a limited number of jobs.
@@ -234,18 +260,7 @@ export function jobRoutes(app) {
         }
 
         const job = {
-          title,
-          companyName,
-          category,
-          location,
-          deadline,
-          minSalary,
-          maxSalary,
-          salaryFrequency: body.salaryFrequency,
-          responsibilities,
-          qualifications,
-          jobType: body.jobType,
-          isRemote: body.isRemote === true,
+          ...validated.data,
           // Ownership always comes from the verified session.
           recruiterId: req.auth.user.id,
           recruiterEmail: req.auth.user.email,
@@ -262,6 +277,75 @@ export function jobRoutes(app) {
         res.status(500).send({ message: "Failed to create the job" })
       }
     }
+  )
+
+  const updateJobHandler = async (req, res) => {
+    try {
+      const id = toObjectId(req.params.id)
+      if (!id) return res.status(400).json({ message: "Invalid job id" })
+
+      const body = req.body ?? {}
+      const keys = Object.keys(body)
+
+      if (keys.length === 0) {
+        return res.status(400).json({ message: "No fields to update" })
+      }
+
+      const unknownField = keys.find((key) => !CREATE_FIELDS.includes(key))
+      if (unknownField) {
+        return res.status(400).json({ message: "Invalid request data" })
+      }
+
+      const ownershipQuery =
+        req.auth.user.role === "admin"
+          ? { _id: id }
+          : { _id: id, recruiterId: req.auth.user.id }
+
+      const existing = await jobs.findOne(ownershipQuery)
+      if (!existing) {
+        return res.status(404).json({ message: "Job not found" })
+      }
+
+      const validated = validateJobInput(body, existing)
+      if (validated.error) {
+        return res.status(400).json({ message: validated.error })
+      }
+
+      const updatedAt = new Date().toISOString()
+      const updateDoc = { ...validated.data, updatedAt }
+
+      const result = await jobs.updateOne(ownershipQuery, { $set: updateDoc })
+
+      const updatedJob = await jobs.findOne(
+        { _id: id },
+        { projection: JOB_FIELDS }
+      )
+
+      res.send({
+        acknowledged: result.acknowledged,
+        matchedCount: result.matchedCount,
+        modifiedCount: result.modifiedCount,
+        job: updatedJob,
+      })
+    } catch (error) {
+      res.status(500).send({ message: "Failed to update the job" })
+    }
+  }
+
+  app.patch(
+    "/jobs/:id",
+    writeLimiter,
+    requireAuth,
+    requireRole("recruiter", "admin"),
+    updateJobHandler
+  )
+
+  app.put(
+    "/jobs/:id",
+    writeLimiter,
+    requireAuth,
+    requireRole("recruiter", "admin"),
+    updateJobHandler
   )
 
   app.delete(
@@ -286,6 +370,8 @@ export function jobRoutes(app) {
         if (result.deletedCount === 0) {
           return res.status(404).json({ message: "Job not found" })
         }
+
+        await savedJobs.deleteMany({ jobId: id.toString() })
 
         res.send({
           acknowledged: result.acknowledged,

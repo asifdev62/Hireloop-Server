@@ -9,8 +9,8 @@ import { writeLimiter } from "../middleware/rate-limit.js"
 /* -------------------------------------------------------------------------- */
 
 /**
- * Profile fields a student may edit. Nothing else is accepted: `role`,
- * `email`, `premium`, and the verification flags stay server-owned.
+ * Profile fields an authenticated user may edit. Nothing else is accepted:
+ * `role`, `email`, `premium`, and verification flags stay server-owned.
  */
 const PROFILE_LIMITS = {
   name: 80,
@@ -24,10 +24,20 @@ const PROFILE_LIMITS = {
   linkedinUrl: 2048,
   githubUrl: 2048,
   resumeUrl: 2048,
+  companyName: 120,
+  companyWebsite: 2048,
+  companySize: 60,
+  industry: 100,
 }
 
 const PROFILE_KEYS = Object.keys(PROFILE_LIMITS)
-const URL_FIELDS = ["portfolioUrl", "linkedinUrl", "githubUrl", "resumeUrl"]
+const URL_FIELDS = [
+  "portfolioUrl",
+  "linkedinUrl",
+  "githubUrl",
+  "resumeUrl",
+  "companyWebsite",
+]
 
 // Avatars may be uploaded from the browser, which sends a small raster data
 // URL. SVG is excluded on purpose because it can carry script.
@@ -94,6 +104,7 @@ function publicProfile(user) {
     id: String(user._id ?? ""),
     name: readString(user.name),
     email: readString(user.email),
+    role: normalizeRole(user.role),
     image: readString(user.image),
     headline: readString(user.headline),
     phone: readString(user.phone),
@@ -104,12 +115,16 @@ function publicProfile(user) {
     linkedinUrl: readString(user.linkedinUrl),
     githubUrl: readString(user.githubUrl),
     resumeUrl: readString(user.resumeUrl),
+    companyName: readString(user.companyName),
+    companyWebsite: readString(user.companyWebsite),
+    companySize: readString(user.companySize),
+    industry: readString(user.industry),
   }
 }
 
 export function userRoutes(app) {
   // The signed-in user's profile. "me" is resolved from the session, never
-  // from the URL, so a student can only read their own record.
+  // from the URL, so a user can only read their own record.
   app.get("/users/me/profile", requireAuth, async (req, res) => {
     try {
       res.send(publicProfile(req.auth.rawUser))
@@ -118,12 +133,12 @@ export function userRoutes(app) {
     }
   })
 
-  // Update the signed-in student's profile.
+  // Update the signed-in user's profile (seeker, recruiter, or admin).
   app.patch(
     "/users/me/profile",
     writeLimiter,
     requireAuth,
-    requireRole("seeker"),
+    requireRole("seeker", "recruiter", "admin"),
     async (req, res) => {
       try {
         const body = req.body ?? {}

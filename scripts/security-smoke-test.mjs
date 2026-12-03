@@ -422,6 +422,15 @@ try {
     assert.equal(res.status, 403)
   })
 
+  await check("Seeker cannot update a job -> 403", async () => {
+    const res = await request(`/jobs/${jobAId.toString()}`, {
+      method: "PATCH",
+      token: seekerToken,
+      body: { title: "Hacked Title" },
+    })
+    assert.equal(res.status, 403)
+  })
+
   await check("Seeker cannot delete a job -> 403", async () => {
     const res = await request(`/jobs/${jobAId.toString()}`, {
       method: "DELETE",
@@ -454,6 +463,49 @@ try {
 
     const job = await jobs.findOne({ _id: new ObjectId(createdJobId) })
     assert.equal(job.recruiterId, recruiterA.id)
+  })
+
+  await check("Recruiter A cannot update recruiter B's job -> 404", async () => {
+    const res = await request(`/jobs/${jobBId.toString()}`, {
+      method: "PATCH",
+      token: recruiterAToken,
+      body: { title: "Hijacked Title" },
+    })
+    assert.equal(res.status, 404)
+  })
+
+  await check("Recruiter A cannot spoof recruiterId on update -> 400", async () => {
+    const res = await request(`/jobs/${createdJobId}`, {
+      method: "PATCH",
+      token: recruiterAToken,
+      body: { recruiterId: recruiterB.id },
+    })
+    assert.equal(res.status, 400)
+  })
+
+  await check("Recruiter A can update its own job -> 200", async () => {
+    const res = await request(`/jobs/${createdJobId}`, {
+      method: "PATCH",
+      token: recruiterAToken,
+      body: { title: `${TEST_TAG} Updated by A`, minSalary: 1500, maxSalary: 2500 },
+    })
+    assert.equal(res.status, 200)
+    assert.equal(res.data.job?.title, `${TEST_TAG} Updated by A`)
+    assert.equal(res.data.job?.minSalary, 1500)
+  })
+
+  await check("Recruiter A can update its own profile -> 200", async () => {
+    const res = await request("/users/me/profile", {
+      method: "PATCH",
+      token: recruiterAToken,
+      body: {
+        name: "Recruiter Alpha",
+        companyName: "Alpha Tech",
+        companyWebsite: "https://alphatech.example",
+      },
+    })
+    assert.equal(res.status, 200)
+    assert.equal(res.data.profile?.companyName, "Alpha Tech")
   })
 
   await check("Recruiter A cannot delete recruiter B's job -> 404", async () => {

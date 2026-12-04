@@ -156,6 +156,25 @@ export function jobRoutes(app) {
           return res.status(400).json({ message: "Invalid recruiter id" })
         }
         query.recruiterId = recruiterId
+      } else {
+        // Public listings only show jobs an admin has approved. Seeded jobs
+        // without a recruiter were live before moderation existed, so they
+        // stay visible until someone gives them an explicit status.
+        query.$and = [
+          {
+            $or: [
+              { approvalStatus: "approved" },
+              {
+                approvalStatus: { $exists: false },
+                $or: [
+                  { recruiterId: { $exists: false } },
+                  { recruiterId: null },
+                  { recruiterId: "" },
+                ],
+              },
+            ],
+          },
+        ]
       }
 
       const search = readTrimmedString(req.query.search, 100)
@@ -264,6 +283,9 @@ export function jobRoutes(app) {
           // Ownership always comes from the verified session.
           recruiterId: req.auth.user.id,
           recruiterEmail: req.auth.user.email,
+          // New recruiter posts wait for an admin decision before they appear
+          // in the public job board.
+          approvalStatus: "pending",
           createdAt: new Date().toISOString(),
         }
 

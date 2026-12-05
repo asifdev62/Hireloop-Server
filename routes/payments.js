@@ -1,8 +1,12 @@
 import { ObjectId } from "mongodb"
 import Stripe from "stripe"
 
-import { FREE_APPLICATION_LIMIT, STRIPE_SECRET_KEY } from "../config.js"
-import { applications, payments, users } from "../db.js"
+import {
+  FREE_APPLICATION_LIMIT,
+  FREE_SAVEDJOBS_LIMITE,
+  STRIPE_SECRET_KEY,
+} from "../config.js"
+import { applications, payments, savedJobs, users } from "../db.js"
 import { requireAuth, requireRole } from "../middleware/auth.js"
 import { writeLimiter } from "../middleware/rate-limit.js"
 
@@ -30,8 +34,9 @@ export function paymentRoutes(app) {
       try {
         const premium = req.auth.rawUser.premium === true
 
-        const [usedApplications, paymentRows] = await Promise.all([
+        const [usedApplications, usedSavedJobs, paymentRows] = await Promise.all([
           applications.countDocuments({ userId: req.auth.user.id }),
+          savedJobs.countDocuments({ userId: req.auth.user.id }),
           payments
             .find(
               { userId: req.auth.user.id },
@@ -61,6 +66,11 @@ export function paymentRoutes(app) {
             used: usedApplications,
             // `null` means unlimited, so the UI can show "Unlimited".
             limit: premium ? null : FREE_APPLICATION_LIMIT,
+          },
+          savedJobs: {
+            used: usedSavedJobs,
+            // `null` means unlimited, so the UI can show "Unlimited".
+            limit: premium ? null : FREE_SAVEDJOBS_LIMITE,
           },
           payments: paymentRows.map((payment) => ({
             id: String(payment._id),

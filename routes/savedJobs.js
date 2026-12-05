@@ -1,3 +1,4 @@
+import { FREE_SAVEDJOBS_LIMITE } from "../config.js"
 import { jobs, savedJobs } from "../db.js"
 import { isObjectId, readTrimmedString, toObjectId } from "../helpers.js"
 import { requireAuth, requireRole } from "../middleware/auth.js"
@@ -66,6 +67,23 @@ export function savedJobRoutes(app) {
             alreadySaved: true,
             savedId: existing._id.toString(),
           })
+        }
+
+        // Free seekers can save a limited number of jobs. Premium accounts
+        // are unlimited. Saving a job they already saved is handled above, so
+        // re-saving at the limit still succeeds.
+        if (!req.auth.user.premium) {
+          const savedCount = await savedJobs.countDocuments({
+            userId: req.auth.user.id,
+          })
+
+          if (savedCount >= FREE_SAVEDJOBS_LIMITE) {
+            return res.status(403).json({
+              message: `Free accounts can save up to ${FREE_SAVEDJOBS_LIMITE} jobs. Upgrade to save more.`,
+              limit: FREE_SAVEDJOBS_LIMITE,
+              upgradeRequired: true,
+            })
+          }
         }
 
         const result = await savedJobs.insertOne({

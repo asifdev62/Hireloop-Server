@@ -41,3 +41,4 @@ export const SALARY_FREQUENCIES = [
 // Free accounts have small limits; premium accounts are unlimited.
 export const FREE_JOB_LIMIT = 2
 export const FREE_APPLICATION_LIMIT = 2
+export const FREE_SAVEDJOBS_LIMITE = 5
